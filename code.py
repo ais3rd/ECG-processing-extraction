@@ -26,21 +26,104 @@ def compute_dft(samples, fs):
     return frequencies, magnitudes
 
 
+def compute_mav(samples, m, direction):
+    n_samples = len(samples)
+    y1 = []
+    for n in range(n_samples):
+        count = min(m, n + 1)
+        y1.append(sum(samples[n - j] for j in range(count)) / count)
+    if direction == "forward":
+        return y1
+    output = []
+    for n in range(n_samples):
+        count = min(m, n_samples - n)
+        output.append(sum(y1[n + j] for j in range(count)) / count)
+    return output
+
+
+def parse_csv(uploaded_file):
+    reader = csv.DictReader(io.StringIO(uploaded_file.getvalue().decode("utf-8")))
+    rows = list(reader)
+    if not rows or "time_s" not in rows[0] or "adc_centered" not in rows[0]:
+        return None
+    time_s = [float(row["time_s"]) for row in rows]
+    adc_centered = [float(row["adc_centered"]) for row in rows]
+    return time_s, adc_centered
+
+
+def render_signal_chart(visible_time, visible_adc, output, show_mav):
+    chart_data = {
+        "time_s": list(visible_time),
+        "value": list(visible_adc),
+        "Series": ["Signal"] * len(visible_time),
+    }
+    if show_mav:
+        chart_data["time_s"] += visible_time
+        chart_data["value"] += output
+        chart_data["Series"] += ["MAV"] * len(visible_time)
+    st.vega_lite_chart(
+        chart_data,
+        {
+            "params": [
+                {
+                    "name": "series_pick",
+                    "select": {"type": "point", "fields": ["Series"]},
+                    "bind": "legend",
+                }
+            ],
+            "mark": "line",
+            "encoding": {
+                "x": {"field": "time_s", "type": "quantitative", "title": "time_s"},
+                "y": {
+                    "field": "value",
+                    "type": "quantitative",
+                    "title": "adc_centered",
+                },
+                "color": {"field": "Series", "type": "nominal", "title": "Series"},
+                "opacity": {
+                    "condition": {"param": "series_pick", "value": 1},
+                    "value": 0,
+                },
+            },
+        },
+    )
+
+
+def render_dft_chart(frequencies, magnitudes):
+    st.vega_lite_chart(
+        {"frequency_hz": frequencies, "magnitude": magnitudes},
+        {
+            "mark": "bar",
+            "encoding": {
+                "x": {
+                    "field": "frequency_hz",
+                    "type": "quantitative",
+                    "title": "Frequency (Hz)",
+                    "axis": {"format": ".0f", "tickMinStep": 1},
+                },
+                "y": {
+                    "field": "magnitude",
+                    "type": "quantitative",
+                    "title": "Magnitude (mV)",
+                },
+            },
+        },
+    )
+
+
 uploaded_file = st.sidebar.file_uploader("Upload CSV", type="csv")
 
 if uploaded_file is None:
     st.write("Upload a CSV file.")
     st.stop()
 
-reader = csv.DictReader(io.StringIO(uploaded_file.getvalue().decode("utf-8")))
-rows = list(reader)
+parsed = parse_csv(uploaded_file)
 
-if not rows or "time_s" not in rows[0] or "adc_centered" not in rows[0]:
+if parsed is None:
     st.error("CSV must contain time_s and adc_centered columns.")
     st.stop()
 
-time_s = [float(row["time_s"]) for row in rows]
-adc_centered = [float(row["adc_centered"]) for row in rows]
+time_s, adc_centered = parsed
 
 page = st.sidebar.segmented_control(
     "Page",
@@ -113,53 +196,11 @@ visible_adc = [a for t, a in zip(time_s, adc_centered) if start <= t <= end]
 m = st.session_state["mav_m_number"]
 direction = st.session_state["mav_direction"]
 n_samples = len(visible_adc)
-y1 = []
-for n in range(n_samples):
-    count = min(m, n + 1)
-    y1.append(sum(visible_adc[n - j] for j in range(count)) / count)
-if direction == "forward":
-    output = y1
-else:
-    output = []
-    for n in range(n_samples):
-        count = min(m, n_samples - n)
-        output.append(sum(y1[n + j] for j in range(count)) / count)
+output = compute_mav(visible_adc, m, direction)
 
 st.subheader("Signal")
-chart_data = {
-    "time_s": list(visible_time),
-    "value": list(visible_adc),
-    "Series": ["Signal"] * len(visible_time),
-}
-if st.session_state["mav_plotted"]:
-    chart_data["time_s"] += visible_time
-    chart_data["value"] += output
-    chart_data["Series"] += ["MAV"] * len(visible_time)
-st.vega_lite_chart(
-    chart_data,
-    {
-        "params": [
-            {
-                "name": "series_pick",
-                "select": {"type": "point", "fields": ["Series"]},
-                "bind": "legend",
-            }
-        ],
-        "mark": "line",
-        "encoding": {
-            "x": {"field": "time_s", "type": "quantitative", "title": "time_s"},
-            "y": {
-                "field": "value",
-                "type": "quantitative",
-                "title": "adc_centered",
-            },
-            "color": {"field": "Series", "type": "nominal", "title": "Series"},
-            "opacity": {
-                "condition": {"param": "series_pick", "value": 1},
-                "value": 0,
-            },
-        },
-    },
+render_signal_chart(
+    visible_time, visible_adc, output, st.session_state["mav_plotted"]
 )
 
 current_input = (uploaded_file.name, uploaded_file.size, start, end, fs)
@@ -176,27 +217,9 @@ if signal_dft_clicked:
 
 if st.session_state.get("dft_input") == current_input:
     st.subheader("Signal DFT")
-    st.vega_lite_chart(
-        {
-            "frequency_hz": st.session_state["dft_frequencies"],
-            "magnitude": st.session_state["dft_magnitudes"],
-        },
-        {
-            "mark": "bar",
-            "encoding": {
-                "x": {
-                    "field": "frequency_hz",
-                    "type": "quantitative",
-                    "title": "Frequency (Hz)",
-                    "axis": {"format": ".0f", "tickMinStep": 1},
-                },
-                "y": {
-                    "field": "magnitude",
-                    "type": "quantitative",
-                    "title": "Magnitude (mV)",
-                },
-            },
-        },
+    render_dft_chart(
+        st.session_state["dft_frequencies"],
+        st.session_state["dft_magnitudes"],
     )
 
 current_input = (uploaded_file.name, uploaded_file.size, start, end, fs, m, direction)
@@ -213,25 +236,7 @@ if mav_dft_clicked:
 
 if st.session_state.get("mav_dft_input") == current_input:
     st.subheader("MAV DFT")
-    st.vega_lite_chart(
-        {
-            "frequency_hz": st.session_state["mav_dft_frequencies"],
-            "magnitude": st.session_state["mav_dft_magnitudes"],
-        },
-        {
-            "mark": "bar",
-            "encoding": {
-                "x": {
-                    "field": "frequency_hz",
-                    "type": "quantitative",
-                    "title": "Frequency (Hz)",
-                    "axis": {"format": ".0f", "tickMinStep": 1},
-                },
-                "y": {
-                    "field": "magnitude",
-                    "type": "quantitative",
-                    "title": "Magnitude (mV)",
-                },
-            },
-        },
+    render_dft_chart(
+        st.session_state["mav_dft_frequencies"],
+        st.session_state["mav_dft_magnitudes"],
     )
