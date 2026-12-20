@@ -111,6 +111,24 @@ def render_dft_chart(frequencies, magnitudes):
     )
 
 
+def run_dft(samples, fs, input_key, prefix, clicked, title):
+    if clicked:
+        if len(samples) < 2:
+            st.session_state.pop(f"{prefix}_input", None)
+            st.error("Need at least 2 samples for DFT.")
+        else:
+            frequencies, magnitudes = compute_dft(samples, fs)
+            st.session_state[f"{prefix}_input"] = input_key
+            st.session_state[f"{prefix}_frequencies"] = frequencies
+            st.session_state[f"{prefix}_magnitudes"] = magnitudes
+    if st.session_state.get(f"{prefix}_input") == input_key:
+        st.subheader(title)
+        render_dft_chart(
+            st.session_state[f"{prefix}_frequencies"],
+            st.session_state[f"{prefix}_magnitudes"],
+        )
+
+
 uploaded_file = st.sidebar.file_uploader("Upload CSV", type="csv")
 
 if uploaded_file is None:
@@ -195,7 +213,6 @@ visible_adc = [a for t, a in zip(time_s, adc_centered) if start <= t <= end]
 
 m = st.session_state["mav_m_number"]
 direction = st.session_state["mav_direction"]
-n_samples = len(visible_adc)
 output = compute_mav(visible_adc, m, direction)
 
 st.subheader("Signal")
@@ -204,39 +221,7 @@ render_signal_chart(
 )
 
 current_input = (uploaded_file.name, uploaded_file.size, start, end, fs)
-
-if signal_dft_clicked:
-    if n_samples < 2:
-        st.session_state.pop("dft_input", None)
-        st.error("Need at least 2 samples for DFT.")
-    else:
-        frequencies, magnitudes = compute_dft(visible_adc, fs)
-        st.session_state["dft_input"] = current_input
-        st.session_state["dft_frequencies"] = frequencies
-        st.session_state["dft_magnitudes"] = magnitudes
-
-if st.session_state.get("dft_input") == current_input:
-    st.subheader("Signal DFT")
-    render_dft_chart(
-        st.session_state["dft_frequencies"],
-        st.session_state["dft_magnitudes"],
-    )
+run_dft(visible_adc, fs, current_input, "dft", signal_dft_clicked, "Signal DFT")
 
 current_input = (uploaded_file.name, uploaded_file.size, start, end, fs, m, direction)
-
-if mav_dft_clicked:
-    if n_samples < 2:
-        st.session_state.pop("mav_dft_input", None)
-        st.error("Need at least 2 samples for DFT.")
-    else:
-        frequencies, magnitudes = compute_dft(output, fs)
-        st.session_state["mav_dft_input"] = current_input
-        st.session_state["mav_dft_frequencies"] = frequencies
-        st.session_state["mav_dft_magnitudes"] = magnitudes
-
-if st.session_state.get("mav_dft_input") == current_input:
-    st.subheader("MAV DFT")
-    render_dft_chart(
-        st.session_state["mav_dft_frequencies"],
-        st.session_state["mav_dft_magnitudes"],
-    )
+run_dft(output, fs, current_input, "mav_dft", mav_dft_clicked, "MAV DFT")
